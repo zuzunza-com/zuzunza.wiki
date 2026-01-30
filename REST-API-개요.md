@@ -2,64 +2,211 @@
 
 > 주전자닷컴 REST API의 기본 사용법을 설명합니다.
 
-## Base URL
+## API 시스템 구조
+
+주전자닷컴은 3가지 API 시스템을 사용합니다:
+
+| API | 용도 | Base URL |
+|-----|------|----------|
+| **Supabase** | 데이터베이스, 인증 | `https://api.zuzunza.com` |
+| **xzase** | 고급 인증, ZVM 실행 | `/api/xzase/v1` |
+| **zase** | 게임 에셋 서비스 | `/api/game/zase/v1` |
+
+---
+
+## 1. Supabase API
+
+Supabase는 PostgreSQL 기반의 데이터베이스 및 인증 서비스입니다.
+
+### Base URL
 
 ```
-Production: https://api.zuzunza.com/v1
+https://api.zuzunza.com
 ```
 
-## 인증
-
-모든 API 요청에는 Role 토큰이 필요합니다.
+### 인증 헤더
 
 ```http
+apikey: <SUPABASE_ANON_KEY>
 Authorization: Bearer <access_token>
 ```
 
-### 토큰 발급
+### 주요 엔드포인트
+
+| 경로 | 설명 |
+|------|------|
+| `/auth/v1/signup` | 회원가입 |
+| `/auth/v1/token?grant_type=password` | 로그인 |
+| `/auth/v1/user` | 현재 사용자 정보 |
+| `/rest/v1/<table>` | PostgREST API |
+
+### PostgREST 사용 예시
 
 ```http
-POST /auth/token
+# 데이터 조회
+GET /rest/v1/posts?select=*&limit=10
+apikey: <SUPABASE_ANON_KEY>
+
+# 데이터 삽입
+POST /rest/v1/posts
+Content-Type: application/json
+apikey: <SUPABASE_ANON_KEY>
+Authorization: Bearer <access_token>
+
+{ "title": "제목", "content": "내용" }
+```
+
+---
+
+## 2. xzase API (eXtend ZUZUNZA Arcading Service Environment)
+
+고급 인증 및 ZVM(ZUZUNZA Virtual Machine) 실행 시스템입니다.
+
+### Base URL
+
+```
+/api/xzase/v1
+```
+
+### OpenAPI 스펙
+
+```http
+GET /api/xzase/v1
+```
+
+OpenAPI 3.0 스펙을 JSON으로 반환합니다.
+
+### 인증 (/authenticate)
+
+5가지 인증 모드(p:1~5)를 지원합니다.
+
+#### p:1 - 토큰 요청
+
+```http
+POST /api/xzase/v1/authenticate
 Content-Type: application/json
 
 {
-  "client_id": "your_client_id",
-  "client_secret": "your_client_secret"
+  "p": "1",
+  "origin": "https://example.zuzunza.com"
 }
 ```
 
 **응답:**
 ```json
 {
-  "access_token": "eyJhbG...",
-  "token_type": "Bearer",
-  "expires_in": 3600,
-  "refresh_token": "dGhpcy..."
+  "j": "<PEM + password hash shuffled with origin>",
+  "pubKey": "<public key material>",
+  "ppt": "<origin pattern>",
+  "result": "ok"
 }
 ```
 
-## 공통 헤더
+#### p:2 - Seed 검증
 
-| 헤더 | 필수 | 설명 |
-|------|-----|------|
-| `Authorization` | ✅ | Bearer 토큰 |
-| `Content-Type` | ✅ | `application/json` |
-| `X-Request-ID` | ❌ | 요청 추적용 UUID |
-| `Accept-Language` | ❌ | 응답 언어 (ko, en, ja) |
+```http
+POST /api/xzase/v1/authenticate
+Content-Type: application/json
 
-## 응답 형식
+{
+  "p": "2",
+  "seed": "<mixed authentication token>"
+}
+```
+
+#### p:3 - Origin 실패 처리
+
+```http
+POST /api/xzase/v1/authenticate
+Content-Type: application/json
+
+{
+  "p": "3",
+  "result": "ORIGIN_FAIL"
+}
+```
+
+### ZVM 복호화 (/decrypt)
+
+ZVM 스크립트를 복호화하고 ZVM_SEED를 반환합니다.
+
+```http
+POST /api/xzase/v1/decrypt
+Content-Type: application/json
+
+{
+  "zvm": "<encrypted ZVM script>",
+  "acl": "<ACL identifier>"
+}
+```
+
+**응답:**
+```json
+{
+  "success": true,
+  "zvm_seed": "<decrypted seed>",
+  "result": { ... }
+}
+```
+
+### ZVM 실행 (/zvm)
+
+ACL 권한 검사 후 ZVM 스크립트를 실행합니다.
+
+```http
+POST /api/xzase/v1/zvm
+Content-Type: application/json
+
+{
+  "script": "<ZVM script>",
+  "acl": "<ACL permission>",
+  "params": { ... }
+}
+```
+
+---
+
+## 3. zase API (ZUZUNZA Arcading Service Environment)
+
+게임 에셋 및 파싱 서비스입니다.
+
+### Base URL
+
+```
+/api/game/zase/v1
+/api/game/zase/v2
+```
+
+### 게임 파싱 (v1)
+
+```http
+POST /api/game/zase/v1/parse
+Content-Type: application/json
+
+{
+  "gameId": "<game identifier>",
+  "type": "swf|html5"
+}
+```
+
+### v2 API
+
+v2는 향상된 에셋 처리 기능을 제공합니다.
+
+```http
+GET /api/game/zase/v2?id=<game_id>
+```
+
+---
+
+## 공통 응답 형식
 
 ### 성공 응답
 
 ```json
 {
   "success": true,
-  "data": { ... },
-  "meta": {
-    "page": 1,
-    "per_page": 20,
-    "total": 100
-  }
+  "data": { ... }
 }
 ```
 
@@ -68,119 +215,35 @@ Content-Type: application/json
 ```json
 {
   "success": false,
-  "error": {
-    "code": "INVALID_REQUEST",
-    "message": "요청이 올바르지 않습니다",
-    "details": [ ... ]
-  }
+  "error": "<error_code>",
+  "message": "에러 메시지"
 }
 ```
 
 ## 에러 코드
 
-| 코드 | HTTP 상태 | 설명 |
-|------|----------|------|
-| `UNAUTHORIZED` | 401 | 인증 필요 |
-| `FORBIDDEN` | 403 | 권한 없음 |
-| `NOT_FOUND` | 404 | 리소스 없음 |
-| `RATE_LIMITED` | 429 | 요청 한도 초과 |
-| `INTERNAL_ERROR` | 500 | 서버 오류 |
+| 코드 | 설명 |
+|------|------|
+| `UNAUTHORIZED` | 인증 필요 |
+| `FORBIDDEN` | 권한 없음 |
+| `INVALID_SEED_FORMAT` | Seed 형식 오류 |
+| `ORIGIN_MISMATCH` | Origin 불일치 |
+| `RATE_LIMIT` | 요청 한도 초과 |
 
-## Rate Limiting
+## 보안 헤더
 
-| 플랜 | 요청 한도 |
-|------|----------|
-| Free | 100 req/min |
-| Pro | 1,000 req/min |
-| Enterprise | 무제한 |
+xzase는 추가 보안 헤더를 지원합니다:
 
-초과 시 `429 Too Many Requests` 응답과 함께:
-```
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 0
-X-RateLimit-Reset: 1706597400
-```
-
-## 주요 엔드포인트
-
-### 사용자
-
-| 메서드 | 경로 | 설명 |
-|--------|------|------|
-| GET | `/users/me` | 현재 사용자 정보 |
-| PATCH | `/users/me` | 프로필 수정 |
-| GET | `/users/:id` | 사용자 조회 |
-
-### 프로젝트
-
-| 메서드 | 경로 | 설명 |
-|--------|------|------|
-| GET | `/projects` | 프로젝트 목록 |
-| POST | `/projects` | 프로젝트 생성 |
-| GET | `/projects/:id` | 프로젝트 상세 |
-| PATCH | `/projects/:id` | 프로젝트 수정 |
-| DELETE | `/projects/:id` | 프로젝트 삭제 |
-
-### 에셋
-
-| 메서드 | 경로 | 설명 |
-|--------|------|------|
-| GET | `/assets` | 에셋 목록 |
-| POST | `/assets/upload` | 에셋 업로드 |
-| DELETE | `/assets/:id` | 에셋 삭제 |
-
-## 페이지네이션
-
-```http
-GET /projects?page=2&per_page=20
-```
-
-응답 `meta` 필드:
-```json
-{
-  "page": 2,
-  "per_page": 20,
-  "total": 150,
-  "total_pages": 8
-}
-```
-
-## 필터링 & 정렬
-
-```http
-GET /projects?status=published&sort=-created_at&include=owner
-```
-
-| 파라미터 | 설명 |
-|---------|------|
-| `status` | 필터: draft, published, archived |
-| `sort` | 정렬: created_at, -created_at (내림차순) |
-| `include` | 관계 포함: owner, assets |
-
-## SDK
-
-공식 SDK를 사용하면 더 쉽게 API를 호출할 수 있습니다.
-
-```bash
-npm install @zuzunza/sdk
-```
-
-```javascript
-import { ZuzunzaClient } from '@zuzunza/sdk';
-
-const client = new ZuzunzaClient({
-  clientId: 'your_client_id',
-  clientSecret: 'your_client_secret'
-});
-
-const projects = await client.projects.list();
-```
+| 헤더 | 설명 |
+|------|------|
+| `X-Origin` | Origin 검증용 |
+| `X-Request-ID` | 요청 추적용 UUID |
 
 ## 관련 문서
 
-- [[API 인증 가이드]]
-- [[WebSocket API]]
-- [[에러 코드 전체 목록]]
+- [[개발자 가이드]]
+- [[플랫폼 구조 개요]]
+- [[xzase 인증 상세]]
 
 ---
 
